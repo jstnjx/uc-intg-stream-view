@@ -9,6 +9,12 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing version tag to build and publish (leave blank for artifact-only build)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -18,7 +24,26 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 75
     steps:
+      - name: Validate requested release tag
+        if: ${{ inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/') }}
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "Expected a version tag such as v1.0.0"
+            exit 1
+          }
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+          persist-credentials: false
+      - name: Verify release tag matches driver version
+        if: ${{ inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/') }}
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("driver.json"))["version"])')"
+          test "$RELEASE_TAG" = "v$version"
       - name: Verify native ARM64 runner
         run: test "$(uname -m)" = aarch64
       - name: Build and smoke-test Remote-compatible ARM64 bundle
@@ -36,3 +61,36 @@ jobs:
           path: artifacts/uc-intg-stream-view-*
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    name: Attach assets to GitHub Release
+    needs: package
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: stream-view-release-${{ inputs.release_tag || github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: uc-intg-stream-view-aarch64
+          path: artifacts
+      - name: Publish tarball and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          archive="uc-intg-stream-view-${RELEASE_TAG#v}-aarch64.tar.gz"
+          (cd artifacts && sha256sum -c "$archive.sha256")
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            flags=(--verify-tag --title "$RELEASE_TAG" --generate-notes)
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" "${flags[@]}"
+          fi
+          gh release upload "$RELEASE_TAG" "artifacts/$archive" "artifacts/$archive.sha256" --clobber

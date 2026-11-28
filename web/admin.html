@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Stream View</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="navbar">
+    <div class="navbar__col">
+      <span class="navbar__brand"><i class="fa" aria-hidden="true">&#xf03d;</i><span>Stream View</span></span>
+    </div>
+    <div class="navbar__col navbar__col--center"><span class="navbar__page-name__text">Streams</span></div>
+    <div class="navbar__col navbar__col--settings"><span id="health" class="status" role="status">Loading…</span><button type="button" id="openSettings" class="button button--blank button--icon" aria-label="Settings" title="Settings" aria-haspopup="dialog"><i class="fa" aria-hidden="true">&#xf013;</i></button></div>
+  </header>
+  <main class="app">
+    <div class="page-head">
+      <div class="page-head__copy"><h1>Video streams</h1><span class="uc-body-s uc-text-secondary">Manage video streams.</span></div>
+      <button type="button" id="newStream" class="button button--primary" disabled><i class="fa" aria-hidden="true">&#xf067;</i>Add stream</button>
+    </div>
+    <section class="sv-stream-section" aria-labelledby="streams-title">
+      <div class="panel__title"><h2 id="streams-title">Configured streams</h2><span id="streamCount" class="badge">0</span></div>
+      <div id="coreNotice" class="sv-form-status" role="status" aria-live="polite"></div>
+      <div id="streams" aria-live="polite"></div>
+    </section>
+    <p class="footer-note">Stream View is an unofficial integration UI for Unfolded Circle Remote devices.</p>
+  </main>
+  <dialog id="settingsDialog" class="modal" aria-labelledby="settingsDialogTitle">
+    <form id="settingsForm" class="modal__wrapper sv-core-dialog">
+      <div class="modal__header"><span id="settingsDialogTitle">Settings</span><button type="button" id="closeSettings" class="button button--blank button--icon" aria-label="Close" title="Close"><i class="fa" aria-hidden="true">&#xf00d;</i></button></div>
+      <div class="modal__body sv-core-body">
+        <div class="sv-settings-section">
+          <span class="uc-label">Remote</span>
+          <div class="sv-connection-row"><span id="coreState" class="status">Not connected</span><button type="button" id="connectCore" class="button button--secondary">Connect</button></div>
+        </div>
+        <div class="sv-settings-section sv-settings-divider">
+          <span class="uc-label">Viewer</span>
+          <div class="form-item form-item--textfield"><input id="publicBase" type="url" placeholder=" " autocomplete="url" aria-describedby="publicBaseHelp" required disabled><label for="publicBase">Public base URL</label><p class="form-item__description" id="publicBaseHelp">Remote-accessible URL.</p></div>
+          <div id="settingsStatus" class="sv-form-status" role="status" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="modal__footer"><button type="submit" id="saveSettings" class="button button--primary" disabled>Save</button></div>
+    </form>
+  </dialog>
+  <dialog id="coreDialog" class="modal" aria-labelledby="coreDialogTitle">
+    <form id="coreForm" class="modal__wrapper sv-core-dialog">
+      <div class="modal__header"><span id="coreDialogTitle">Connect to Remote</span><button type="button" id="closeCore" class="button button--blank button--icon" aria-label="Close" title="Close"><i class="fa" aria-hidden="true">&#xf00d;</i></button></div>
+      <div class="modal__body sv-core-body">
+        <p class="uc-body-s uc-text-secondary">Enter the Web Configurator PIN to manage stream entities.</p>
+        <div class="form-item form-item--textfield"><input id="corePin" name="pin" type="password" inputmode="numeric" autocomplete="off" minlength="4" maxlength="12" pattern="[0-9]{4,12}" placeholder=" " required><label for="corePin">Web Configurator PIN</label></div>
+        <div id="coreFormStatus" class="sv-form-status" role="status" aria-live="polite"></div>
+      </div>
+      <div class="modal__footer"><button type="submit" id="submitCore" class="button button--primary">Connect</button></div>
+    </form>
+  </dialog>
+  <dialog id="editor" class="modal">
+    <form method="dialog" id="streamForm" class="modal__wrapper" novalidate>
+      <div class="modal__header"><span id="editorTitle">Add stream</span><button type="button" id="closeEditor" class="button button--blank button--icon" aria-label="Close" title="Close"><i class="fa" aria-hidden="true">&#xf00d;</i></button></div>
+      <div class="modal__body"><div class="form-grid">
+        <div class="form-section"><span class="uc-label">Source</span></div>
+        <div class="form-item form-item--textfield"><input id="streamId" name="id" maxlength="36" required pattern="[a-z0-9](?:[a-z0-9_]|-){0,63}" placeholder=" " aria-describedby="streamIdHelp"><label for="streamId">ID</label><p class="form-item__description" id="streamIdHelp">Unique ID, e.g. front-door.</p></div>
+        <div class="form-item form-item--textfield"><input id="streamName" name="name" required placeholder=" " aria-describedby="streamNameHelp"><label for="streamName">Name</label><p class="form-item__description" id="streamNameHelp">Display name</p></div>
+        <div class="select-extra"><label class="select-extra__label" for="sourceProtocol">Protocol</label><select class="select" id="sourceProtocol"><option value="rtsp">RTSP</option><option value="rtsps">RTSPS</option><option value="http">HTTP</option><option value="https">HTTPS</option><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>
+        <div class="select-extra" data-rtsp-only><label class="select-extra__label" for="rtspTransport">RTSP transport</label><select class="select" id="rtspTransport" name="rtsp_transport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>
+        <div class="form-item form-item--textfield form-grid__wide"><input id="sourceUrl" name="source_url" required placeholder=" " aria-describedby="sourceUrlHelp"><label for="sourceUrl">Source URL</label><p class="form-item__description" id="sourceUrlHelp">Stream address</p></div>
+        <div class="form-grid__wide sv-source-analysis">
+          <button type="button" id="analyzeSource" class="button button--secondary">Analyze source</button>
+          <div id="analysisResult" class="sv-performance" role="status" aria-live="polite">Analyze for recommended settings. Skip analysis for single-client sources.</div>
+          <button type="button" id="applyRecommendation" class="button button--secondary" hidden>Apply recommended settings</button>
+        </div>
+        <div class="form-section"><span class="uc-label">Rendering</span></div>
+        <div class="select-extra form-grid__wide"><label class="select-extra__label" for="sourceMode">Processing</label><select class="select" id="sourceMode" name="source_mode"><option value="transcode">Software transcoding</option><option value="mjpeg">MJPEG passthrough</option></select><p class="form-item__description">Use passthrough for an MJPEG source.</p></div>
+        <div class="info-panel form-grid__wide" data-mjpeg-only hidden><i class="fa info-panel__icon" aria-hidden="true">&#xf05a;</i><span>Source resolution and JPEG quality are preserved. Adjust them on the source. Frame rate limits delivery.</span></div>
+        <div class="info-panel form-grid__wide"><i class="fa info-panel__icon" aria-hidden="true">&#xf071;</i><span>High source or output settings may cause lag, stuttering or artifacts. Prefer an H.264 substream. Recommendations are estimates.</span></div>
+        <div class="form-item form-item--textfield"><input id="fps" name="fps" type="number" min="0.2" max="15" step="0.1" value="5" placeholder=" " aria-describedby="fpsHelp"><label for="fps">Frame rate</label><span class="form-item__unit">fps</span><p class="form-item__description" id="fpsHelp">Maximum output FPS.</p></div>
+        <div class="form-item form-item--textfield" data-transcode-only><input id="maxWidth" name="max_width" type="number" min="160" max="1920" step="1" value="480" placeholder=" " aria-describedby="maxWidthHelp"><label for="maxWidth">Maximum width</label><span class="form-item__unit">px</span><p class="form-item__description" id="maxWidthHelp">Output image width.</p></div>
+        <div class="form-item form-item--textfield" data-transcode-only><input id="jpegQuality" name="jpeg_quality" type="number" min="2" max="20" step="1" value="5" placeholder=" " aria-describedby="jpegQualityHelp"><label for="jpegQuality">JPEG quality</label><p class="form-item__description" id="jpegQualityHelp">2 = highest quality; 20 = lowest.</p></div>
+        <div class="form-item form-item--textfield"><input id="idleTimeout" name="idle_timeout" type="number" min="3" max="300" value="15" placeholder=" " aria-describedby="idleTimeoutHelp"><label for="idleTimeout">Idle timeout</label><span class="form-item__unit">s</span><p class="form-item__description" id="idleTimeoutHelp">Stop processing after inactivity.</p></div>
+        <div class="select-extra"><label class="select-extra__label" for="fit">Image fit</label><select class="select" id="fit" name="fit"><option value="contain">Contain</option><option value="cover">Cover</option><option value="stretch">Stretch</option></select></div>
+        <div class="form-section"><span class="uc-label">Entity</span></div>
+        <div class="form-item form-item--textfield"><input id="icon" name="icon" value="uc:camera" placeholder=" " aria-describedby="iconHelp"><label for="icon">Icon</label><p class="form-item__description" id="iconHelp">Icon ID</p></div>
+      </div><div id="editorStatus" class="sv-form-status" role="status" aria-live="polite"></div></div>
+      <div class="modal__footer"><button type="button" id="probe" class="button button--secondary"><i class="fa" aria-hidden="true">&#xf04b;</i>Test stream</button><button type="submit" class="button button--primary"><i class="fa" aria-hidden="true">&#xf0c7;</i>Save stream</button></div>
+    </form>
+  </dialog>
+  <script src="/admin.js"></script>
+</body>
+</html>

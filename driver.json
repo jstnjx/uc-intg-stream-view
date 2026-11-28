@@ -1,0 +1,18 @@
+{
+  "driver_id": "stream_view",
+  "version": "1.0.0",
+  "min_core_api": "0.20.0",
+  "name": { "en": "Stream View" },
+  "icon": "uc:camera",
+  "description": {
+    "en": "Display network video streams in Web Views."
+  },
+  "port": 9311,
+  "developer": {
+    "name": "jstnjx",
+    "url": "https://github.com/jstnjx"
+  },
+  "home_page": "https://github.com/jstnjx/uc-intg-stream-view",
+  "setup_data_schema": {},
+  "release_date": "2026-11-28"
+}

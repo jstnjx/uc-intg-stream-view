@@ -1,0 +1,38 @@
+name: Build Remote integration tarball
+
+on:
+  push:
+    branches:
+      - main
+      - 'build/stream-view-arm64-package'
+      - 'feature/optimized-streaming'
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify native ARM64 runner
+        run: test "$(uname -m)" = aarch64
+      - name: Build and smoke-test Remote-compatible ARM64 bundle
+        run: |
+          docker run --rm --platform linux/arm64 \
+            --user "$(id -u):$(id -g)" \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            docker.io/unfoldedcircle/r2-pyinstaller:3.11.13 \
+            bash scripts/build-remote.sh
+      - name: Upload installable integration and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: uc-intg-stream-view-aarch64
+          path: artifacts/uc-intg-stream-view-*
+          if-no-files-found: error
+          compression-level: 0

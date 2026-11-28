@@ -1,0 +1,80 @@
+/*
+ * Stream View design tokens.
+ * Values follow the jstnjx/unfoldedcircle-style-guide documentation and the
+ * Web-Configurator 2.3.3 design values. CSS is project-local and MIT licensed.
+ */
+:root {
+  --uc-app-max-width: 1920px;
+  --uc-navbar-height: 50px;
+  --uc-font-family-poppins: "Poppins", sans-serif;
+  --uc-font-family-space-mono: "Space Mono", monospace;
+  --uc-font-family-fa: "Font Awesome 6 Free";
+  --uc-font-size-root: 16px;
+
+  --uc-white: #fff;
+  --uc-black: #000;
+  --uc-theme-color-10: #121313;
+  --uc-theme-color-20: #1b1d1d;
+  --uc-theme-color-30: #272b2b;
+  --uc-theme-color-40: #444b4b;
+  --uc-theme-color-50: #707c7c;
+  --uc-theme-color-60: #97a5a5;
+  --uc-theme-color-70: #acbcbc;
+  --uc-theme-color-80: #c4d4d4;
+  --uc-theme-color-90: #e2efef;
+  --uc-theme-accent: #267c8e;
+  --uc-success-success: #a2d4bf;
+  --uc-warning-warning: #ffe471;
+  --uc-error-error-30: #ff9f91;
+  --uc-error-error-40: #ff8978;
+  --uc-error-error-60: #c33030;
+  --uc-error-error-80: #9d1616;
+  --uc-text-text-primary: #ffffff;
+  --uc-text-text-secondary: #acbcbc;
+  --uc-text-text-tertiary: #707c7c;
+  --uc-background: #000000;
+  --uc-bg-bg-surface-1: #1b1d1d;
+  --uc-bg-bg-surface-2: #272b2b;
+  --uc-bg-bg-surface-3: #444b4b;
+  --uc-buttons-primary-button-primary-text: #ffffff;
+  --uc-buttons-primary-button-primary-bg: #267c8e;
+  --uc-buttons-primary-button-primary-hover-text: #000000;
+  --uc-buttons-primary-button-primary-hover-bg: #ffffff;
+  --uc-buttons-primary-button-primary-disabled-text: #707c7c;
+  --uc-buttons-primary-button-primary-disabled-bg: #272b2b;
+  --uc-buttons-secondary-button-secondary-text: #ffffff;
+  --uc-buttons-secondary-button-secondary-bg: #444b4b;
+  --uc-buttons-secondary-button-secondary-hover-text: #000000;
+  --uc-buttons-secondary-button-secondary-hover-bg: #ffffff;
+  --uc-buttons-tertiary-button-tertiary-text: #acbcbc;
+  --uc-buttons-tertiary-button-tertiary-bg: #444b4b;
+  --uc-buttons-tertiary-button-tertiary-hover-text: #000000;
+  --uc-buttons-tertiary-button-tertiary-hover-bg: #ffffff;
+  --uc-radius-xs: 0.25rem;
+  --uc-radius-sm: 0.5rem;
+  --uc-radius-md: 0.75rem;
+  --uc-radius-lg: 1rem;
+  --uc-radius-button: 1.875rem;
+  --uc-radius-pill: 3.75rem;
+  --uc-radius-round: 50%;
+  --uc-space-1: 0.25rem;
+  --uc-space-2: 0.375rem;
+  --uc-space-3: 0.5rem;
+  --uc-space-4: 0.625rem;
+  --uc-space-5: 0.75rem;
+  --uc-space-6: 1rem;
+  --uc-space-7: 1.25rem;
+  --uc-space-8: 1.5rem;
+  --uc-space-9: 1.875rem;
+  --uc-space-10: 2.5rem;
+  --uc-space-11: 3.75rem;
+  --uc-duration-fast: 0.15s;
+  --uc-duration-input: 0.2s;
+  --uc-duration-bg: 0.3s;
+  --uc-z-navbar: 1100;
+  --uc-z-modal: 2500;
+  --uc-overlay-dialog: rgba(255, 255, 255, 0.08);
+  --uc-overlay-dark: rgba(0, 0, 0, 0.8);
+  --uc-divider: rgba(255, 255, 255, 0.05);
+  --uc-error-surface: #2a0404;
+}

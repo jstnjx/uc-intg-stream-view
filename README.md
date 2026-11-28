@@ -1,4 +1,4 @@
-# UC Stream View
+# Stream View
 
 Stream View is an Unfolded Circle integration for displaying network video streams as **Web View entities** on a Remote.
 

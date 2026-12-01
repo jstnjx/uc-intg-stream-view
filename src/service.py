@@ -37,7 +37,7 @@ class StreamViewService:
             raise ValueError("Web UI port must differ from the Integration API port")
         self.settings, streams = store.load(f"http://127.0.0.1:{self.port}")
         self.streams: dict[str, StreamConfig] = {item.id: item for item in streams}
-        self.frames = FrameManager()
+        self.frames = FrameManager(continuous=self.settings.continuous_streaming)
         self._probe_lock = asyncio.Lock()
         self._diagnostics_lock = asyncio.Lock()
         self.frames.sync(streams)
@@ -69,19 +69,23 @@ class StreamViewService:
                 web.put("/api/settings", self.update_settings),
                 web.get("/api/view/{stream_id}/config", self.viewer_config),
                 web.get("/api/frame/{stream_id}", self.get_frame),
+                web.get("/api/mjpeg/{stream_id}", self.get_mjpeg, allow_head=False),
                 web.get("/api/performance", self.performance),
                 web.get("/api/hardware", self.hardware_diagnostics),
                 web.post("/api/hardware/test", self.hardware_test),
                 web.get("/health", self.health),
             ]
         )
-        self.runner = web.AppRunner(app, access_log=None)
+        self._stopping = False
+        self.runner = web.AppRunner(app, access_log=None, shutdown_timeout=2)
         await self.runner.setup()
         site = web.TCPSite(self.runner, "0.0.0.0", self.port)
         await site.start()
+        self.frames.start()
         _LOG.info("Stream View web UI listening on 0.0.0.0:%d", self.port)
 
     async def stop(self) -> None:
+        self._stopping = True
         await self.frames.stop_all()
         if self.runner:
             await self.runner.cleanup()
@@ -205,6 +209,7 @@ class StreamViewService:
         payload["id"] = stream_id
         # Area is no longer exposed by the editor; preserve existing metadata.
         payload.setdefault("area", current.area)
+        payload.setdefault("background_color", current.background_color)
         try:
             stream = StreamConfig.from_dict(payload, existing_token=current.token)
         except (TypeError, ValueError) as exc:
@@ -259,24 +264,33 @@ class StreamViewService:
 
     async def get_settings(self, request: web.Request) -> web.Response:
         self._require_admin(request)
-        return web.json_response({"public_base_url": self.settings.public_base_url, "http_port": self.port})
+        return web.json_response({"public_base_url": self.settings.public_base_url, "continuous_streaming": self.settings.continuous_streaming, "http_port": self.port})
 
     async def update_settings(self, request: web.Request) -> web.Response:
         self._require_admin(request)
         payload = await request.json()
         try:
-            settings = AppSettings(str(payload.get("public_base_url", "")))
+            settings = AppSettings(str(payload.get("public_base_url", self.settings.public_base_url)),
+                                   payload.get("continuous_streaming", self.settings.continuous_streaming))
         except ValueError as exc:
             raise web.HTTPBadRequest(text=str(exc)) from exc
+        old_base = self.settings.public_base_url
         self.settings = settings
-        await self.registry.refresh_all(settings)
+        self.frames.set_continuous(settings.continuous_streaming)
+        if old_base != settings.public_base_url:
+            await self.registry.refresh_all(settings)
         self._persist()
-        return web.json_response({"public_base_url": settings.public_base_url, "http_port": self.port})
+        return web.json_response({"public_base_url": settings.public_base_url, "continuous_streaming": settings.continuous_streaming, "http_port": self.port})
 
     async def viewer_config(self, request: web.Request) -> web.Response:
         stream = self._stream(request.match_info["stream_id"])
         self._authorize_viewer(request, stream)
-        return web.json_response({"id": stream.id, "name": stream.name, "fit": stream.fit, "source_mode": stream.source_mode, "token": stream.token},
+        worker = self.frames.get(stream.id)
+        viewer = request.query.get("viewer", "")
+        if worker and viewer in worker.native_viewers:
+            worker.native_seen[viewer] = time.monotonic()
+        return web.json_response({"id": stream.id, "name": stream.name, "fit": stream.fit, "background_color": stream.background_color, "source_mode": stream.source_mode, "token": stream.token,
+                                  "native_active": bool(worker and viewer in worker.native_viewers)},
                                  headers={"Cache-Control": "no-store"})
 
     async def analyze_source(self, request: web.Request) -> web.Response:
@@ -329,6 +343,61 @@ class StreamViewService:
                         for stream_id in self.streams
                         if (worker := self.frames.get(stream_id)) is not None},
         }, headers={"Cache-Control": "no-store"})
+
+    async def get_mjpeg(self, request: web.Request) -> web.StreamResponse:
+        stream = self._stream(request.match_info["stream_id"])
+        self._authorize_viewer(request, stream)
+        worker = self.frames.get(stream.id)
+        assert worker is not None
+        viewer = request.query.get("viewer", "")
+        if len(viewer) > 64:
+            raise web.HTTPBadRequest(text="Invalid viewer identifier")
+        identity = object()
+        worker.viewers += 1
+        if viewer:
+            worker.native_viewers[viewer] = identity
+            worker.native_seen[viewer] = time.monotonic()
+        response = web.StreamResponse(headers={
+            "Content-Type": "multipart/x-mixed-replace; boundary=svframe",
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "X-Accel-Buffering": "no",
+        })
+        after = -1
+        try:
+            # Keep failures before the first frame as a conventional HTTP error.
+            snapshot = await worker.next_frame(after, wait_seconds=15)
+            if not snapshot.jpeg or snapshot.error:
+                raise web.HTTPBadGateway(text="Video source unavailable")
+            await response.prepare(request)
+            while not getattr(self, "_stopping", False):
+                current = self.streams.get(stream.id)
+                if (current is None or current.token != stream.token or self.frames.get(stream.id) is not worker
+                        or (viewer and (worker.native_viewers.get(viewer) is not identity
+                            or time.monotonic() - worker.native_seen.get(viewer, 0) > 20))):
+                    break
+                if snapshot.error or not snapshot.jpeg or snapshot.sequence <= after:
+                    break
+                jpeg = snapshot.jpeg
+                header = f"--svframe\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n".encode()
+                # Separate writes avoid copying the full JPEG into another bytes
+                # object. Await backpressure and never queue per-viewer frames.
+                async with asyncio.timeout(10):
+                    await response.write(header)
+                    await response.write(jpeg)
+                    await response.write(b"\r\n")
+                worker.record_delivery(len(jpeg), max(0, snapshot.sequence - after - 1) if after >= 0 else 0)
+                after = snapshot.sequence
+                if request.transport is None or request.transport.is_closing():
+                    break
+                snapshot = await worker.next_frame(after, wait_seconds=12)
+        except (ConnectionError, asyncio.TimeoutError):
+            pass
+        finally:
+            worker.viewers -= 1
+            if viewer and worker.native_viewers.get(viewer) is identity:
+                del worker.native_viewers[viewer]
+                worker.native_seen.pop(viewer, None)
+        return response
 
     async def get_frame(self, request: web.Request) -> web.Response:
         stream = self._stream(request.match_info["stream_id"])

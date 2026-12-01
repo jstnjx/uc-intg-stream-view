@@ -1,6 +1,10 @@
 (() => {
   const canvas = document.getElementById('frame');
-  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  const nativeImage = document.getElementById('native-frame');
+  let ctx = null;
+  let preferNative = Boolean(nativeImage && nativeImage.tagName === 'IMG') && new URLSearchParams(location.search).get('renderer') !== 'canvas';
+  let nativeActive = false;
+  let nativeMisses = 0;
   const status = document.getElementById('status');
   const streamId = decodeURIComponent(location.pathname.split('/').pop());
   let queryToken = new URLSearchParams(location.search).get('token');
@@ -33,9 +37,10 @@
   };
 
   const resize = () => {
+    if (nativeActive || preferNative) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.floor(innerWidth * dpr));
-    const h = Math.max(1, Math.floor(innerHeight * dpr));
+    const w = Math.max(1, Math.floor((canvas.clientWidth || innerWidth) * dpr));
+    const h = Math.max(1, Math.floor((canvas.clientHeight || innerHeight) * dpr));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -45,10 +50,10 @@
 
   const draw = () => {
     if (!latest) return;
+    ctx ||= canvas.getContext('2d', { alpha: true, desynchronized: true });
     const cw = canvas.width, ch = canvas.height;
     const iw = latest.width, ih = latest.height;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, cw, ch);
+    ctx.clearRect(0, 0, cw, ch);
     if (fit === 'stretch') {
       ctx.drawImage(latest, 0, 0, cw, ch);
       return;
@@ -84,6 +89,12 @@
 
   function disconnect() {
     generation += 1;
+    if (nativeActive) {
+      nativeActive = false;
+      nativeImage.onerror = null;
+      nativeImage.removeAttribute('src');
+      nativeImage.hidden = true;
+    }
     clearTimeout(reconnect);
     reconnect = null;
     if (configController) configController.abort();
@@ -97,13 +108,13 @@
     if (latest && latest.close) latest.close();
     latest = null;
     // Reset the drawing buffer, including after a suspended graphics context.
-    canvas.width = canvas.width;
+    if (!preferNative) canvas.width = canvas.width;
     resize();
     lastFrameAt = Date.now();
   }
 
   function scheduleReconnect(delay = 1000) {
-    if (!active() || reconnect !== null || httpController || configController) return;
+    if (!active() || reconnect !== null || httpController || nativeActive || configController) return;
     reconnect = setTimeout(() => { reconnect = null; connect(); }, delay);
   }
 
@@ -124,16 +135,23 @@
 
   async function loadConfig(controller) {
     const { response, body } = await timedFetch(
-      viewerUrl(`/api/view/${encodeURIComponent(streamId)}/config`), controller, 5000);
+      viewerUrl(`/api/view/${encodeURIComponent(streamId)}/config?viewer=${viewerId}`), controller, 5000);
     if (!response.ok || !body) throw new Error('Waiting for stream');
     return JSON.parse(await body.text());
   }
 
   function applyConfig(cfg) {
-    fit = cfg.fit || 'contain';
+    fit = ['contain', 'cover', 'stretch'].includes(cfg.fit) ? cfg.fit : 'contain';
+    const background = /^#[0-9a-f]{6}$/i.test(cfg.background_color || '')
+      ? cfg.background_color : '#000000';
+    document.documentElement.style.setProperty('--stream-background', background);
     sourceMode = cfg.source_mode === 'mjpeg' ? 'mjpeg' : 'transcode';
     queryToken = cfg.token || queryToken;
     document.title = cfg.name || 'Stream View';
+    if (nativeImage && nativeImage.tagName === 'IMG') {
+      nativeImage.style.objectFit = fit === 'stretch' ? 'fill' : fit;
+      nativeImage.style.objectPosition = '50% 50%';
+    }
   }
 
   function renderFrame(bitmap) {
@@ -142,6 +160,27 @@
     if (old && old.close) old.close();
     draw();
     lastFrameAt = Date.now();
+    showStatus('');
+  }
+
+  function useCanvasFallback() {
+    if (!nativeActive) return;
+    preferNative = false;
+    disconnect();
+    canvas.hidden = false;
+    resetImage();
+    showStatus('Reconnecting…');
+    scheduleReconnect(0);
+  }
+
+  function nativeLoop() {
+    if (!active() || nativeActive) return;
+    nativeActive = true;
+    nativeMisses = 0;
+    canvas.hidden = true;
+    nativeImage.hidden = false;
+    nativeImage.onerror = useCanvasFallback;
+    nativeImage.src = viewerUrl(`/api/mjpeg/${encodeURIComponent(streamId)}?viewer=${viewerId}&r=${Date.now()}`);
     showStatus('');
   }
 
@@ -182,7 +221,7 @@
   }
 
   async function connect() {
-    if (!active() || httpController || configController) return;
+    if (!active() || httpController || nativeActive || configController) return;
     const controller = new AbortController();
     configController = controller;
     const current = generation;
@@ -200,7 +239,8 @@
         return;
       }
       lastFrameAt = Date.now();
-      normalLoop();
+      if (preferNative) nativeLoop();
+      else { canvas.hidden = false; resize(); normalLoop(); }
     } catch (_) {
       if (active() && configController === controller) showStatus('Waiting for connection…');
     } finally {
@@ -246,7 +286,7 @@
   addEventListener('pagehide', () => { pageHidden = true; reconcile(); });
   addEventListener('pageshow', () => { pageHidden = false; reconcile(); });
   addEventListener('online', () => {
-    if (active() && !httpController) scheduleReconnect(0);
+    if (active() && !httpController && !nativeActive) scheduleReconnect(0);
   });
   if (host && typeof host.addEventListener === 'function') {
     host.addEventListener('suspend', suspend);
@@ -263,12 +303,12 @@
       resetImage();
       showStatus('Reconnecting…');
     }
-    if (!httpController) scheduleReconnect(0);
+    if (!httpController && !nativeActive) scheduleReconnect(0);
   }, 2000);
 
   // Keep live mode/fit changes without overlapping config requests.
   setInterval(async () => {
-    if (!active() || configController || (!httpController)) return;
+    if (!active() || configController || (!httpController && !nativeActive)) return;
     const controller = new AbortController();
     configController = controller;
     const current = generation;
@@ -278,16 +318,21 @@
       const previousMode = sourceMode;
       const previousFit = fit;
       applyConfig(cfg);
+      if (nativeActive) {
+        nativeMisses = cfg.native_active ? 0 : nativeMisses + 1;
+        if (nativeMisses >= 2) { useCanvasFallback(); return; }
+      }
       if (sourceMode !== previousMode) {
         disconnect();
         resetImage();
         scheduleReconnect(0);
-      } else if (fit !== previousFit) draw();
+      } else if (fit !== previousFit && !nativeActive) draw();
     } catch (_) {
-      // Frame transport has its own timeout and retry policy.
+      // Recover if the stream connection survives a broken network path.
+      if (nativeActive && ++nativeMisses >= 2) useCanvasFallback();
     } finally {
       if (configController === controller) configController = null;
-      if (active() && !httpController) scheduleReconnect();
+      if (active() && !httpController && !nativeActive) scheduleReconnect();
     }
   }, 5000);
 

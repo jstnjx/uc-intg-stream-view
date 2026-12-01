@@ -30,7 +30,7 @@ def test_inspect_non_device_and_missing(tmp_path):
 
 def test_collect_hardware_distinguishes_advertised_decoders(monkeypatch):
     monkeypatch.setattr(hardware, "host_inventory", lambda: {"devices": []})
-    monkeypatch.setattr(hardware.imageio_ffmpeg, "get_ffmpeg_exe", lambda: "/bin/ffmpeg")
+    monkeypatch.setattr(hardware, "ffmpeg_path", lambda: "/bin/ffmpeg")
     async def run(args, **kwargs):
         return {"returncode": 0, "timed_out": False,
                 "stdout": b" V..... h264_v4l2m2m decoder\n" if args[-1] == "-decoders" else b"test",
@@ -94,7 +94,7 @@ def test_hardware_endpoint_with_denied_sysfs(monkeypatch):
 
     monkeypatch.setattr(Path, "iterdir", denied)
     monkeypatch.setattr(hardware, "inspect_device", lambda path: {"path": path, "status": "test"})
-    monkeypatch.setattr(hardware.imageio_ffmpeg, "get_ffmpeg_exe", lambda: "/bin/ffmpeg")
+    monkeypatch.setattr(hardware, "ffmpeg_path", lambda: "/bin/ffmpeg")
     async def run(args, **kwargs):
         return {"returncode": 0, "timed_out": False, "stdout": b" V..... h264_v4l2m2m decoder\n", "stderr": b""}
     monkeypatch.setattr(hardware, "run_command", run)

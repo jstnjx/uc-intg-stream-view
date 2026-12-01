@@ -8,8 +8,11 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
-import imageio_ffmpeg
+import aiohttp
+
+from media_tools import ffmpeg_path, tool_env
 
 from models import StreamConfig
 from hardware import safe_error_line
@@ -19,6 +22,38 @@ SOI = b"\xff\xd8"
 EOI = b"\xff\xd9"
 MAX_BUFFER = 16 * 1024 * 1024
 WINDOW = 5.0
+
+
+def jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Read JPEG SOF metadata without decoding pixel data."""
+    pos = 2
+    while pos + 4 <= len(data) and data[pos] == 255:
+        marker = data[pos + 1]
+        if marker == 255:
+            pos += 1
+            continue
+        size = int.from_bytes(data[pos + 2:pos + 4], "big")
+        if size < 2 or pos + 2 + size > len(data):
+            break
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF) and size >= 7:
+            return int.from_bytes(data[pos + 7:pos + 9], "big"), int.from_bytes(data[pos + 5:pos + 7], "big")
+        if marker == 0xDA:
+            break
+        pos += size + 2
+    return None
+
+
+def native_http_mjpeg(url: str) -> bool:
+    # Explicit MJPEG endpoints can be opened directly without probing or a
+    # second upstream connection. Other containers/protocols retain FFmpeg.
+    parsed = urlsplit(url)
+    path = parsed.path.lower().rstrip('/')
+    return parsed.scheme in {'http', 'https'} and (path.endswith(('.mjpeg', '.mjpg')) or path.rsplit('/', 1)[-1] in {'mjpeg', 'mjpg'})
+
+
+
+class NativeMJPEGUnsupported(RuntimeError):
+    """The HTTP endpoint is not a multipart MJPEG feed."""
 
 
 @dataclass(slots=True)
@@ -68,6 +103,8 @@ class FrameWorker:
 
     def __init__(self, config: StreamConfig):
         self.config = config
+        self.continuous = False
+        self.retired = False
         self.sequence = 0
         self.jpeg: bytes | None = None
         self.error: str | None = None
@@ -83,6 +120,8 @@ class FrameWorker:
         self._deliveries: deque = deque()
         self.viewers = 0
         self.http_viewers: dict[str, float] = {}
+        self.native_viewers: dict[str, object] = {}
+        self.native_seen: dict[str, float] = {}
         self.pipeline_drops = 0
         self.viewer_drops = 0
         self.decoder_errors = 0
@@ -172,6 +211,8 @@ class FrameWorker:
     async def ensure_running(self) -> None:
         self.last_access = time.monotonic()
         async with self._lock:
+            if self.retired:
+                return
             if self.running:
                 # Wall-clock age includes standby, unlike monotonic timers.
                 # Restart a stale decoder once on the first returning viewer,
@@ -216,7 +257,7 @@ class FrameWorker:
     async def restart(self) -> None:
         was_active = self.running
         await self.stop()
-        if was_active:
+        if was_active or self.continuous:
             await self.ensure_running()
 
     async def next_frame(self, after: int, wait_seconds: float = 10.0) -> FrameSnapshot:
@@ -235,14 +276,14 @@ class FrameWorker:
     async def _idle_watchdog(self) -> None:
         while True:
             await asyncio.sleep(1)
-            if self.viewers == 0 and time.monotonic() - self.last_access >= self.config.idle_timeout:
+            if not self.continuous and self.viewers == 0 and time.monotonic() - self.last_access >= self.config.idle_timeout:
                 await self.stop()
                 return
 
     def _ffmpeg_args(self, mode: str | None = None) -> list[str]:
         cfg = self.config
         mode = mode or ("mjpeg" if cfg.source_mode == "mjpeg" else "software")
-        args = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "info", "-nostdin",
+        args = [ffmpeg_path(), "-hide_banner", "-loglevel", "info", "-nostdin",
                 "-nostats", "-stats_period", "1", "-progress", "pipe:2"]
         if cfg.source_url.lower().startswith(("rtsp://", "rtsps://")):
             args += ["-rtsp_transport", cfg.rtsp_transport]
@@ -272,7 +313,18 @@ class FrameWorker:
         self.jpeg = None
         self.updated_at = None
         try:
-            await self._run_decoder(mode)
+            if mode == "mjpeg" and native_http_mjpeg(self.config.source_url):
+                self.decoder_mode = "native HTTP MJPEG"
+                try:
+                    await self._run_http_mjpeg()
+                except NativeMJPEGUnsupported:
+                    # Preserve support for raw MJPEG and container formats even
+                    # when their URL ends in .mjpeg; FFmpeg validates the codec.
+                    self.last_fallback = "HTTP response is not multipart MJPEG"
+                    self.decoder_mode = "mjpeg passthrough"
+                    await self._run_decoder(mode)
+            else:
+                await self._run_decoder(mode)
             self.error = "Video source ended"
         except asyncio.CancelledError:
             raise
@@ -288,10 +340,57 @@ class FrameWorker:
             async with self._condition:
                 self._condition.notify_all()
 
+    async def _run_http_mjpeg(self) -> None:
+        """Consume HTTP multipart JPEGs verbatim, without a subprocess."""
+        timeout = aiohttp.ClientTimeout(total=None, connect=10, sock_read=15)
+        async with aiohttp.ClientSession(timeout=timeout, auto_decompress=False) as session:
+            async with session.get(self.config.source_url, headers={"Accept": "multipart/x-mixed-replace", "Accept-Encoding": "identity"}) as response:
+                if response.status != 200:
+                    raise RuntimeError(f"MJPEG source returned HTTP {response.status}")
+                if response.content_type != "multipart/x-mixed-replace":
+                    raise NativeMJPEGUnsupported("HTTP response is not multipart MJPEG")
+                reader = aiohttp.MultipartReader.from_response(response)
+                next_publish = 0.0
+                first = True
+                while True:
+                    # Bound even a source that trickles data without a full frame.
+                    async with asyncio.timeout(20):
+                        part = await reader.next()
+                        if part is None:
+                            return
+                        if not isinstance(part, aiohttp.BodyPartReader):
+                            raise RuntimeError("Unsupported nested MJPEG multipart response")
+                        data = bytearray()
+                        while not part.at_eof():
+                            chunk = await part.read_chunk(65536)
+                            data.extend(chunk)
+                            if len(data) > MAX_BUFFER:
+                                raise RuntimeError("MJPEG frame exceeds maximum buffer size")
+                    if not data.startswith(SOI) or not data.endswith(EOI):
+                        if first:
+                            raise RuntimeError("MJPEG source did not return a complete JPEG")
+                        self.pipeline_drops += 1
+                        continue
+                    if first:
+                        self._source_codec = "mjpeg"
+                        dimensions = jpeg_dimensions(data)
+                        self.source_video = "mjpeg" + (f" {dimensions[0]}x{dimensions[1]}" if dimensions else "")
+                        first = False
+                    now = time.monotonic()
+                    if now < next_publish:
+                        self.pipeline_drops += 1
+                        continue
+                    # Preserve source bytes and cap delivery without accumulating
+                    # timing drift or a queue of stale frames.
+                    interval = 1.0 / self.config.fps
+                    next_publish = max(now, next_publish) + interval if not next_publish or now - next_publish >= interval else next_publish + interval
+                    await self._publish_frame(bytes(data))
+
     async def _run_decoder(self, mode: str) -> None:
         parser = LatestJPEG()
+        args = self._ffmpeg_args(mode)
         process = await asyncio.create_subprocess_exec(
-            *self._ffmpeg_args(mode),
+            *args, env=tool_env(args[0]),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         self._process = process
@@ -409,26 +508,75 @@ class FrameWorker:
 
 
 class FrameManager:
-    def __init__(self):
+    def __init__(self, continuous: bool = False):
         self._workers: dict[str, FrameWorker] = {}
+        self.continuous = continuous
+        self._supervisor: asyncio.Task | None = None
+        self._wake = asyncio.Event()
+        self._pending: set[asyncio.Task] = set()
+
+    def _schedule(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._pending.add(task)
+        task.add_done_callback(self._pending.discard)
+
+    def start(self) -> None:
+        if self._supervisor is None or self._supervisor.done():
+            self._supervisor = asyncio.create_task(self._supervise(), name="stream-warm-supervisor")
+
+    def set_continuous(self, enabled: bool) -> None:
+        self.continuous = enabled
+        for worker in self._workers.values():
+            worker.continuous = enabled
+        self._wake.set()
+
+    async def _supervise(self) -> None:
+        while True:
+            self._wake.clear()
+            if self.continuous:
+                # Respect each worker's retry backoff. No new decoder per viewer.
+                await asyncio.gather(*(worker.ensure_running() for worker in self._workers.values()
+                                       if not worker.retired), return_exceptions=True)
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=1 if self.continuous else None)
+            except asyncio.TimeoutError:
+                pass
 
     def sync(self, streams: list[StreamConfig]) -> None:
         desired = {stream.id: stream for stream in streams}
         for stream_id in set(self._workers) - set(desired):
             worker = self._workers.pop(stream_id)
-            asyncio.create_task(worker.stop())
+            worker.retired = True
+            worker.continuous = False
+            self._schedule(worker.stop())
         for stream_id, config in desired.items():
             worker = self._workers.get(stream_id)
             if worker is None:
                 self._workers[stream_id] = FrameWorker(config)
+                self._workers[stream_id].continuous = self.continuous
             else:
-                changed = worker.config.to_dict() != config.to_dict()
+                # Presentation-only changes must not restart the source connection.
+                previous = worker.config.to_dict()
+                current = config.to_dict()
+                for key in ("background_color", "fit"):
+                    previous.pop(key, None)
+                    current.pop(key, None)
+                changed = previous != current
                 worker.update_config(config)
                 if changed and worker.running:
-                    asyncio.create_task(worker.restart())
+                    self._schedule(worker.restart())
+        self._wake.set()
 
     def get(self, stream_id: str) -> FrameWorker | None:
         return self._workers.get(stream_id)
 
     async def stop_all(self) -> None:
+        if self._supervisor:
+            self._supervisor.cancel()
+            await asyncio.gather(self._supervisor, return_exceptions=True)
+            self._supervisor = None
+        for worker in self._workers.values():
+            worker.retired = True
+            worker.continuous = False
+        await asyncio.gather(*self._pending, return_exceptions=True)
         await asyncio.gather(*(worker.stop() for worker in self._workers.values()), return_exceptions=True)

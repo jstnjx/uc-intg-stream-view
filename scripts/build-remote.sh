@@ -7,13 +7,18 @@ if [[ "$(uname -m)" != aarch64 ]]; then
 fi
 export PATH="$HOME/.local/bin:$PATH"
 python -m pip install --user -r requirements.txt -r test-requirements.txt
+# Build before regression tests so the actual packaged playback tools are exercised.
+bash scripts/build-media-tools.sh
+export UC_STREAM_VIEW_FFMPEG="$PWD/build/media-tools/ffmpeg"
+export UC_STREAM_VIEW_FFPROBE="$PWD/build/media-tools/ffprobe"
 python -m pytest -q
-bash scripts/build-ffprobe.sh
-python -m PyInstaller --clean --noconfirm --onedir --name driver \
-  --collect-all ucapi --collect-all zeroconf --collect-data imageio_ffmpeg \
-  --copy-metadata imageio-ffmpeg --copy-metadata ucapi \
-  --add-data 'driver.json:.' --add-data 'web:web' \
-  --add-data 'build/ffprobe:tools' src/driver.py
+python -m PyInstaller --clean --noconfirm --onedir --name driver --strip \
+  --collect-all ucapi --collect-submodules zeroconf --exclude-module imageio_ffmpeg \
+  --copy-metadata ucapi \
+  --add-data 'driver.json:.' --add-data 'web:web' src/driver.py
+# Add the toolchain after freezing; avoid PyInstaller collecting duplicate ELF aliases.
+cp -a build/media-tools dist/driver/_internal/tools
+unset UC_STREAM_VIEW_FFMPEG UC_STREAM_VIEW_FFPROBE
 
 version="$(python -c 'import json; print(json.load(open("driver.json"))["version"])')"
 mkdir -p artifacts
@@ -27,22 +32,15 @@ test -f "$stage/bin/_internal/web/admin.html"
 test -f "$stage/bin/_internal/web/viewer.js"
 readelf -h "$stage/bin/driver" | grep -q AArch64
 
-# The wheel's FFmpeg binary is data to PyInstaller; keep it executable.
-ffmpeg_name="$(basename "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')")"
-ffmpeg="$stage/bin/_internal/imageio_ffmpeg/binaries/$ffmpeg_name"
-test -f "$ffmpeg"
-chmod +x "$ffmpeg"
-readelf -h "$ffmpeg" | grep -q AArch64
-"$ffmpeg" -version
-ffprobe="$stage/bin/_internal/tools/ffprobe"
-chmod +x "$ffprobe"
-readelf -h "$ffprobe" | grep -q AArch64
-"$ffprobe" -version
-# Probe a generated video fixture before packaging.
-"$ffmpeg" -hide_banner -loglevel error -f lavfi -i testsrc=size=320x240:rate=15 -t 1 -c:v mpeg4 -y "$stage/probe-fixture.mp4"
-"$ffprobe" -v error -select_streams v:0 -show_entries stream=width,height,codec_name -of json "$stage/probe-fixture.mp4" | python -c 'import json,sys; s=json.load(sys.stdin)["streams"][0]; assert (s["width"], s["height"], s["codec_name"]) == (320,240,"mpeg4")'
-rm "$stage/probe-fixture.mp4"
-
+# Validate the actual packaged toolchain (not the development wheel).
+tools="$stage/bin/_internal/tools"
+ffmpeg="$tools/ffmpeg"
+ffprobe="$tools/ffprobe"
+for tool in "$ffmpeg" "$ffprobe"; do
+  test -x "$tool"
+  readelf -h "$tool" | grep -q AArch64
+done
+LD_LIBRARY_PATH="$tools/lib" bash scripts/test-media-tools.sh "$ffmpeg" "$ffprobe"
 # Verify that the frozen program actually starts and serves its bundled UI.
 python - "$stage" <<'PY'
 import json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
@@ -84,7 +82,9 @@ with tempfile.TemporaryDirectory() as config:
 PY
 
 archive="uc-intg-stream-view-${version}-aarch64.tar.gz"
-tar -C "$stage" -czf "artifacts/$archive" driver.json bin
+tar -C "$stage" -cf - driver.json bin | gzip -9 > "artifacts/$archive"
+du -ah "$stage/bin" | sort -hr | head -25 || true
+printf "Archive bytes: %s\n" "$(wc -c < "artifacts/$archive")"
 # Enforce the Remote's 100 MB upload ceiling (decimal, conservative).
 test "$(wc -c < "artifacts/$archive")" -le 100000000
 (cd artifacts && sha256sum "$archive" > "$archive.sha256")

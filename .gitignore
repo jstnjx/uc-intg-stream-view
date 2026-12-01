@@ -3,3 +3,8 @@ __pycache__/
 .venv/
 stream-view.json
 *.pyc
+# Generated build files
+driver.spec
+build/
+dist/
+artifacts/

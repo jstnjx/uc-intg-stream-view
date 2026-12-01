@@ -25,6 +25,7 @@ class StreamConfig:
     icon: str = "uc:camera"
     area: str | None = None
     source_mode: str = "transcode"
+    background_color: str = "#000000"
 
     def __post_init__(self) -> None:
         self.id = str(self.id).strip().lower()
@@ -32,6 +33,10 @@ class StreamConfig:
         self.source_url = str(self.source_url).strip()
         self.token = str(self.token).strip()
         self.fit = str(self.fit).strip().lower()
+        self.background_color = str(self.background_color).strip().lower()
+        if not re.fullmatch(r"#[0-9a-f]{6}", self.background_color):
+            raise ValueError("background_color must be #RRGGBB")
+        self.background_color = self.background_color.upper()
         self.rtsp_transport = str(self.rtsp_transport).strip().lower()
         self.icon = str(self.icon or "uc:camera").strip()
         self.area = str(self.area).strip() if self.area else None
@@ -76,6 +81,9 @@ class StreamConfig:
     @classmethod
     def from_dict(cls, data: dict[str, Any], *, existing_token: str | None = None) -> "StreamConfig":
         payload = dict(data)
+        # Older releases permitted transparent pages; the Remote host is opaque.
+        if str(payload.get("background_color", "")).strip().lower() == "transparent":
+            payload["background_color"] = "#000000"
         # Migrate pre-0.3.0 Normal/Beta configurations to stable transcoding.
         for key in ("playback_mode", "hardware_decoder", "low_latency", "decoder_threads", "encoder_threads"):
             payload.pop(key, None)
@@ -87,8 +95,11 @@ class StreamConfig:
 @dataclass(slots=True)
 class AppSettings:
     public_base_url: str
+    continuous_streaming: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.continuous_streaming, bool):
+            raise ValueError("continuous_streaming must be a boolean")
         self.public_base_url = self.public_base_url.rstrip("/")
         parsed = urlparse(self.public_base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:

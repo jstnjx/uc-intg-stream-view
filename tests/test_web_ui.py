@@ -123,3 +123,13 @@ def test_settings_are_in_top_right_modal():
     assert 'settingsForm.onsubmit' in js and 'settingsDialog.showModal()' in js
     assert 'openCore();' in js and 'returnToSettings' in js
     assert ".sv-settings-divider" in css
+
+
+def test_rgb_only_background_and_external_streaming_setting():
+    html = (WEB / "admin.html").read_text(encoding="utf-8")
+    js = (WEB / "admin.js").read_text(encoding="utf-8")
+    assert 'name="background_color" type="color"' in html
+    assert 'id="backgroundMode"' not in html
+    assert 'value="transparent"' not in html
+    assert 'id="continuousStreaming"' in html
+    assert 'continuous_streaming: continuousStreaming.value' in js

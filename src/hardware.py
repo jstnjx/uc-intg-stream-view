@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-import imageio_ffmpeg
+from media_tools import ffmpeg_path, tool_env
 
 DECODERS = ("h264_v4l2m2m", "hevc_v4l2m2m", "h264_rkmpp", "hevc_rkmpp",
             "h264_v4l2request", "hevc_v4l2request")
@@ -216,7 +216,7 @@ def host_inventory() -> dict:
 async def run_command(args: list[str], timeout: float = 8, limit: int = 131072) -> dict:
     """Drain both pipes with bounded retained output and always reap the child."""
     try:
-        proc = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
+        proc = await asyncio.create_subprocess_exec(*args, env=tool_env(args[0]), stdin=asyncio.subprocess.DEVNULL,
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     except OSError as exc:
         return {"returncode": None, "timed_out": False, "stdout": b"", "stderr": b"", "launch_error": exc.strerror}
@@ -271,7 +271,7 @@ async def collect_hardware() -> dict:
                 "inventory_partial": True}
     ffmpeg = {}
     try:
-        executable = imageio_ffmpeg.get_ffmpeg_exe()
+        executable = ffmpeg_path()
     except RuntimeError:
         return {"schema_version": 1, "collected_at": datetime.now(timezone.utc).isoformat(),
                 "host": host, "ffmpeg": {"error": "FFmpeg unavailable"}}

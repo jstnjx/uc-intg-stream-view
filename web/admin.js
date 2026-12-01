@@ -14,6 +14,8 @@
   const publicBase = document.getElementById('publicBase');
   const saveSettings = document.getElementById('saveSettings');
   let savedBase = '';
+  const continuousStreaming = document.getElementById('continuousStreaming');
+  let savedContinuous = false;
   let returnToSettings = false;
   const coreDialog = document.getElementById('coreDialog');
   const coreForm = document.getElementById('coreForm');
@@ -30,6 +32,12 @@
   const analyzeButton = document.getElementById('analyzeSource');
   const modeSelect = document.getElementById('sourceMode');
   const protocolSelect = document.getElementById('sourceProtocol');
+  const backgroundColor = document.getElementById('backgroundColor');
+  const backgroundHex = document.getElementById('backgroundHex');
+  function updateBackgroundPicker() {
+    backgroundHex.textContent = backgroundColor.value.toUpperCase();
+  }
+  backgroundColor.addEventListener('input', updateBackgroundPicker);
   const supportedProtocols = new Set(['rtsp', 'rtsps', 'http', 'https', 'udp', 'tcp']);
 
   const escapeHtml = (text) => String(text ?? '').replace(/[&<>'"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[c]);
@@ -71,6 +79,7 @@
     document.getElementById('connectCore').textContent = ready ? 'Reconnect' : 'Connect';
     document.getElementById('newStream').disabled = !ready;
     publicBase.disabled = !ready;
+    continuousStreaming.disabled = !ready;
     saveSettings.disabled = !ready;
     health.textContent = ready ? 'Connected' : 'Not connected';
     health.className = ready ? 'status status--ok' : 'status';
@@ -88,6 +97,7 @@
     if (settingsDialog.open || coreDialog.open || dialog.open) return;
     settingsStatus.textContent = '';
     publicBase.value = savedBase;
+    continuousStreaming.value = savedContinuous ? 'on' : 'off';
     settingsDialog.showModal();
   }
   document.getElementById('openSettings').onclick = openSettings;
@@ -135,7 +145,8 @@
   async function refresh() {
     const [settings, items] = await Promise.all([api('/api/settings'), api('/api/streams')]);
     savedBase = settings.public_base_url;
-    if (!settingsDialog.open) publicBase.value = savedBase;
+    savedContinuous = settings.continuous_streaming === true;
+    if (!settingsDialog.open) { publicBase.value = savedBase; continuousStreaming.value = savedContinuous ? 'on' : 'off'; }
     health.textContent = coreReady ? 'Connected' : 'Not connected';
     health.className = coreReady ? 'status status--ok' : 'status';
     streams = items;
@@ -189,6 +200,9 @@
     editing = stream; form.reset(); setEditorStatus(); document.getElementById('editorTitle').textContent = stream ? 'Edit stream' : 'Add stream';
     const idInput = form.elements.id; idInput.disabled = Boolean(stream);
     if (stream) for (const [key, value] of Object.entries(stream)) if (form.elements[key]) form.elements[key].value = value ?? '';
+    const savedBackground = stream?.background_color || '#000000';
+    backgroundColor.value = /^#[0-9a-f]{6}$/i.test(savedBackground) ? savedBackground : '#000000';
+    updateBackgroundPicker();
     syncProtocolFromUrl();
     invalidateAnalysis();
     updateMode();
@@ -278,6 +292,7 @@
     event.preventDefault(); if (!form.reportValidity()) return;
     const body = Object.fromEntries(new FormData(form)); for (const key of ['fps', 'max_width', 'jpeg_quality', 'idle_timeout']) body[key] = Number(body[key]);
     body.source_url = sourceAddress();
+    body.background_color = backgroundColor.value;
     setEditorStatus('Saving…');
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;
@@ -310,7 +325,7 @@
     saveSettings.disabled = true;
     settingsStatus.textContent = 'Saving…';
     try {
-      const result = await api('/api/settings', { method: 'PUT', body: { public_base_url: publicBase.value } });
+      const result = await api('/api/settings', { method: 'PUT', body: { public_base_url: publicBase.value, continuous_streaming: continuousStreaming.value === 'on' } });
       savedBase = result.public_base_url;
       await refresh();
       settingsDialog.close();

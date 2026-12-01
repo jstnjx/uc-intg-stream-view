@@ -136,3 +136,31 @@ def test_pair_create_remove_and_restart(tmp_path, monkeypatch):
                 assert (await client.get("/api/streams")).status == 401
             await service.frames.stop_all()
     asyncio.run(scenario())
+
+
+def test_continuous_streaming_settings_api(tmp_path, monkeypatch):
+    async def scenario():
+        monkeypatch.setenv("UC_STREAM_VIEW_ADMIN_TOKEN", "test-admin")
+        registry = Mock()
+        registry.refresh_all = AsyncMock()
+        store = ConfigStore(tmp_path)
+        service = StreamViewService(store, registry, tmp_path)
+        app = web.Application()
+        app.router.add_get("/api/settings", service.get_settings)
+        app.router.add_put("/api/settings", service.update_settings)
+        headers = {"Authorization": "Bearer test-admin"}
+        async with TestClient(TestServer(app)) as client:
+            assert (await client.put("/api/settings", json={"continuous_streaming": True})).status == 401
+            initial = await (await client.get("/api/settings", headers=headers)).json()
+            assert initial["continuous_streaming"] is False
+            response = await client.put("/api/settings", headers=headers, json={"continuous_streaming": True})
+            assert response.status == 200 and (await response.json())["continuous_streaming"] is True
+            assert service.frames.continuous and store.load()[0].continuous_streaming
+            registry.refresh_all.assert_not_called()
+            response = await client.put("/api/settings", headers=headers, json={"continuous_streaming": "false"})
+            assert response.status == 400
+            response = await client.put("/api/settings", headers=headers, json={"continuous_streaming": False})
+            assert response.status == 200 and not service.frames.continuous
+            assert not store.load()[0].continuous_streaming
+        await service.frames.stop_all()
+    asyncio.run(scenario())

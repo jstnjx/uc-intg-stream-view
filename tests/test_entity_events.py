@@ -1,29 +1,51 @@
 import asyncio
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+
+import ucapi
+from ucapi.api_definitions import Events
+from ucapi.entities import Entities
+from ucapi.webview import States
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 from entities import EntityRegistry
 from models import AppSettings, StreamConfig
-from ucapi.api_definitions import EventCategory
 
 
-def test_entity_available_and_removed_use_ucapi_event_category():
+def test_native_webview_lifecycle():
     async def scenario():
-        client = object()
-        api = SimpleNamespace(clients=[client], available_entities=Mock(), configured_entities=Mock(),
-                              get_supported_entity_types=AsyncMock(return_value=["webview"]),
-                              _send_ws_event=AsyncMock())
+        loop = asyncio.get_running_loop()
+        available = Entities("available", loop)
+        configured = Entities("configured", loop)
+        api = SimpleNamespace(available_entities=available, configured_entities=configured)
         registry = EntityRegistry(api)
-        registry.settings = AppSettings("http://127.0.0.1:9312")
+        added, removed = [], []
+        available.add_listener(Events.ENTITY_AVAILABLE, added.append)
+        available.add_listener(Events.ENTITY_REMOVED, removed.append)
         cfg = StreamConfig(id="test", name="Test", source_url="rtsp://camera.local/stream")
-        await registry.upsert(cfg)
-        args = api._send_ws_event.await_args.args
-        assert args[0] is client and args[1] == "entity_available" and args[3] == EventCategory.ENTITY
-        assert args[2]["options"]["device_api"] is True
+        settings = AppSettings("http://127.0.0.1:9312")
+        registry.load(settings, [cfg])
+        assert not added and not removed
+        entity = available.get(cfg.id)
+        assert isinstance(entity, ucapi.Webview)
+        assert entity.entity_type == "webview"
+        assert entity.attributes["state"] == States.ON
+        assert entity.options["device_api"] is True
+        assert entity.options["auth"]["header_value"] == cfg.token
+        configured.add(entity)
+        await registry.upsert(replace(cfg, name="Updated", background_color="#123456"))
+        assert len(added) == 1 and not removed
+        assert available.get(cfg.id) is added[-1]
+        assert added[-1].id == cfg.id
+        assert added[-1].options["background_color"] == "#123456"
+        await registry.refresh_all(AppSettings("http://remote-host:9312"))
+        assert len(added) == 2
+        assert added[-1].options["url"] == "http://remote-host:9312/view/test"
         await registry.remove(cfg.id)
-        api._send_ws_event.assert_awaited_with(client, "entity_removed",
-            {"entity_type": "webview", "entity_id": "test"}, EventCategory.ENTITY)
+        assert len(removed) == 1 and removed[0].id == cfg.id
+        assert not available.contains(cfg.id) and not configured.contains(cfg.id)
+        await registry.upsert(cfg)
+        assert len(added) == 3 and available.contains(cfg.id)
     asyncio.run(scenario())

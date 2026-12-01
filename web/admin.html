@@ -38,6 +38,7 @@
         <div class="sv-settings-section sv-settings-divider">
           <span class="uc-label">Viewer</span>
           <div class="form-item form-item--textfield"><input id="publicBase" type="url" placeholder=" " autocomplete="url" aria-describedby="publicBaseHelp" required disabled><label for="publicBase">Public base URL</label><p class="form-item__description" id="publicBaseHelp">Remote-accessible URL.</p></div>
+          <div class="select-extra"><label class="select-extra__label" for="continuousStreaming">Continuous streaming</label><select class="select" id="continuousStreaming"><option value="off">On demand (default)</option><option value="on">Always on (external host)</option></select><p class="form-item__description">Keep all sources running and the latest frame ready even without viewers. Increases host CPU and network usage; recommended only on an external host.</p></div>
           <div id="settingsStatus" class="sv-form-status" role="status" aria-live="polite"></div>
         </div>
       </div>
@@ -79,6 +80,10 @@
         <div class="form-item form-item--textfield" data-transcode-only><input id="jpegQuality" name="jpeg_quality" type="number" min="2" max="20" step="1" value="5" placeholder=" " aria-describedby="jpegQualityHelp"><label for="jpegQuality">JPEG quality</label><p class="form-item__description" id="jpegQualityHelp">2 = highest quality; 20 = lowest.</p></div>
         <div class="form-item form-item--textfield"><input id="idleTimeout" name="idle_timeout" type="number" min="3" max="300" value="15" placeholder=" " aria-describedby="idleTimeoutHelp"><label for="idleTimeout">Idle timeout</label><span class="form-item__unit">s</span><p class="form-item__description" id="idleTimeoutHelp">Stop processing after inactivity.</p></div>
         <div class="select-extra"><label class="select-extra__label" for="fit">Image fit</label><select class="select" id="fit" name="fit"><option value="contain">Contain</option><option value="cover">Cover</option><option value="stretch">Stretch</option></select></div>
+        <div class="select-extra form-grid__wide"><label class="select-extra__label" for="backgroundColor">Background color</label>
+          <div class="sv-background-picker"><input id="backgroundColor" name="background_color" type="color" value="#000000" aria-label="Web view background color"><output id="backgroundHex" for="backgroundColor">#000000</output></div>
+          <p class="form-item__description">Fills the space around the video.</p>
+        </div>
         <div class="form-section"><span class="uc-label">Entity</span></div>
         <div class="form-item form-item--textfield"><input id="icon" name="icon" value="uc:camera" placeholder=" " aria-describedby="iconHelp"><label for="icon">Icon</label><p class="form-item__description" id="iconHelp">Icon ID</p></div>
       </div><div id="editorStatus" class="sv-form-status" role="status" aria-live="polite"></div></div>

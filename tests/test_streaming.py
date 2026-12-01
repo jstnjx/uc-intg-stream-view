@@ -237,3 +237,44 @@ def test_non_mjpeg_source_is_rejected_on_same_connection():
             finally:
                 await worker.stop()
     asyncio.run(scenario())
+
+
+def test_native_delivery_preserves_jpegs_and_requires_token():
+    async def scenario():
+        stream = config(source_mode='mjpeg')
+        worker = FrameWorker(stream)
+        jpeg = SOI + b'unchanged-frame' + EOI
+        async def producer():
+            while True:
+                await worker._publish_frame(jpeg)
+                await asyncio.sleep(.03)
+        worker._run = producer
+        service = StreamViewService.__new__(StreamViewService)
+        service.streams = {stream.id: stream}
+        service.frames = SimpleNamespace(get=lambda _: worker)
+        app = web.Application()
+        app.router.add_get('/api/mjpeg/{stream_id}', service.get_mjpeg)
+        app.router.add_get('/api/view/{stream_id}/config', service.viewer_config)
+        try:
+            async with TestClient(TestServer(app)) as client:
+                assert (await client.get('/api/mjpeg/door?token=wrong')).status == 401
+                response = await client.get('/api/mjpeg/door', params={'token': stream.token, 'viewer': 'test'})
+                assert response.status == 200
+                import aiohttp
+                reader = aiohttp.MultipartReader.from_response(response)
+                for _ in range(2):
+                    part = await reader.next()
+                    assert bytes(await part.read()) == jpeg
+                cfg = await client.get('/api/view/door/config', params={'token': stream.token, 'viewer': 'test'})
+                data = await cfg.json()
+                assert data['native_active'] is True
+                assert data['background_color'] == '#000000'
+                response.close()
+                for _ in range(100):
+                    if not worker.viewers:
+                        break
+                    await asyncio.sleep(.03)
+                assert worker.viewers == 0
+        finally:
+            await worker.stop()
+    asyncio.run(scenario())

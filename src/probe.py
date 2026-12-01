@@ -11,6 +11,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from models import StreamConfig
+from media_tools import tool_env
 
 
 class ProbeError(RuntimeError):
@@ -99,7 +100,7 @@ async def analyze_source(source_url: str, transport: str) -> dict:
              "stream=codec_name,width,height,avg_frame_rate,r_frame_rate,bit_rate,pix_fmt:format=bit_rate",
              "-of", "json", "-i", cfg.source_url]
     try:
-        proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        proc = await asyncio.create_subprocess_exec(*args, env=tool_env(args[0]), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     except OSError as exc:
         raise ProbeError("Unable to launch ffprobe.") from exc
     try:

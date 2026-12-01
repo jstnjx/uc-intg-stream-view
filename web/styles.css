@@ -306,8 +306,16 @@ dialog.modal[open] { display: flex; align-items: center; justify-content: center
 .sv-form-status[data-state="ok"] { color: var(--uc-success-success); }
 .footer-note { margin: 0; padding-top: var(--uc-space-7); border-top: 1px solid var(--uc-divider); color: var(--uc-text-text-tertiary); font-size: 0.75rem; text-align: center; }
 
-.stream-viewer { width: 100%; height: 100%; overflow: hidden; background: var(--uc-black); }
-.stream-canvas { width: 100%; height: 100%; display: block; background: var(--uc-black); touch-action: none; }
+/* The admin body's 100dvh minimum is inappropriate for embedded widgets.
+   Fix the entire viewer to its own viewport, not to intrinsic image size. */
+.stream-viewer-root { width: 100%; height: 100%; overflow: hidden; background: var(--stream-background, var(--uc-black)); }
+.stream-viewer { position: fixed; inset: 0; width: 100%; height: 100%; min-height: 0; min-width: 0; margin: 0; padding: 0; overflow: hidden; background: var(--stream-background, var(--uc-black)); }
+.stream-canvas, .stream-native { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; min-height: 0; max-width: none; max-height: none; margin: 0; padding: 0; display: block; background: transparent; touch-action: none; }
+.stream-native { object-fit: contain; object-position: center center; }
+.sv-background-picker { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--uc-space-4); flex-wrap: wrap; }
+.sv-background-picker input[type="color"] { width: 3rem; height: 2.5rem; border: 1px solid var(--uc-theme-color-40); border-radius: var(--uc-radius-sm); padding: var(--uc-space-1); background: var(--uc-background); cursor: pointer; }
+.sv-background-picker output { font-family: var(--uc-font-family-space-mono); color: var(--uc-text-text-secondary); }
+.stream-native[hidden], .stream-canvas[hidden] { display: none; }
 .stream-status { position: fixed; left: var(--uc-space-5); right: var(--uc-space-5); bottom: var(--uc-space-5); padding: var(--uc-space-3) var(--uc-space-4); border-radius: var(--uc-radius-sm); background: var(--uc-overlay-dark); color: var(--uc-text-text-primary); font-family: var(--uc-font-family-poppins); font-size: 0.875rem; opacity: 0; pointer-events: none; transition: opacity var(--uc-duration-input); }
 .stream-status.show { opacity: 1; }
 

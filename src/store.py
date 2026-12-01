@@ -20,7 +20,7 @@ class ConfigStore:
         if not self.path.exists():
             return AppSettings(default_base), []
         raw = json.loads(self.path.read_text(encoding="utf-8"))
-        settings = AppSettings(raw.get("public_base_url", default_base))
+        settings = AppSettings(raw.get("public_base_url", default_base), raw.get("continuous_streaming", False))
         streams = [StreamConfig.from_dict(item) for item in raw.get("streams", [])]
         return settings, streams
 
@@ -28,6 +28,7 @@ class ConfigStore:
         self.root.mkdir(parents=True, exist_ok=True)
         payload = {
             "public_base_url": settings.public_base_url,
+            "continuous_streaming": settings.continuous_streaming,
             "streams": [stream.to_dict(include_token=True) for stream in streams],
         }
         fd, name = tempfile.mkstemp(prefix=".stream-view-", dir=self.root)
